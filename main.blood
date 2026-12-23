@@ -1,0 +1,170 @@
+namespace snake
+
+const WIDTH: i64 = 20
+const HEIGHT: i64 = 12
+
+@derive(Copy, Eq)
+pub struct Point {
+    x: i64
+    y: i64
+}
+
+@derive(Copy, Eq)
+pub enum Dir {
+    Up
+    Down
+    Left
+    Right
+}
+
+pub struct Game {
+    snake: Vec<Point>
+    food: Point
+    dir: Dir
+    score: u64
+    over: bool
+}
+
+pub fn Game.new() -> Game {
+    let body = Vec.new<Point>()
+    body.push(Point { x: 10, y: 6 })
+    body.push(Point { x: 9, y: 6 })
+    body.push(Point { x: 8, y: 6 })
+    Game {
+        snake: body,
+        food: Point { x: 15, y: 6 },
+        dir: Dir.Right,
+        score: 0,
+        over: false,
+    }
+}
+
+priv fn head_of(snake: Vec<Point>) -> Point {
+    snake.get_cloned(0) ?? Point { x: 0, y: 0 }
+}
+
+priv fn contains(snake: Vec<Point>, p: Point) -> bool {
+    for s in snake {
+        if s == p { return true }
+    }
+    false
+}
+
+priv fn step(p: Point, d: Dir) -> Point {
+    match d {
+        .Up => Point { x: p.x, y: p.y - 1 },
+        .Down => Point { x: p.x, y: p.y + 1 },
+        .Left => Point { x: p.x - 1, y: p.y },
+        .Right => Point { x: p.x + 1, y: p.y },
+    }
+}
+
+priv fn opposite(a: Dir, b: Dir) -> bool {
+    match (a, b) {
+        (.Up, .Down) | (.Down, .Up) | (.Left, .Right) | (.Right, .Left) => true,
+        _ => false,
+    }
+}
+
+priv fn place_food(snake: Vec<Point>, seed: u64) -> Point {
+    for i in 0..200 {
+        let n = seed + i
+        let p = Point {
+            x: (n * 7 % WIDTH.to_u64()).to_i64(),
+            y: (n * 5 % HEIGHT.to_u64()).to_i64(),
+        }
+        if !contains(snake, p) { return p }
+    }
+    Point { x: 0, y: 0 }
+}
+
+pub fn Game.turn(mut g: Game, cmd: u8) {
+    if g.over { return }
+    let requested = match cmd {
+        'w' | 'W' => Dir.Up,
+        's' | 'S' => Dir.Down,
+        'a' | 'A' => Dir.Left,
+        'd' | 'D' => Dir.Right,
+        _ => g.dir,
+    }
+    if opposite(requested, g.dir) { return }
+    g.dir = requested
+    let next = step(head_of(g.snake), g.dir)
+    if next.x < 0 || next.x >= WIDTH || next.y < 0 || next.y >= HEIGHT || contains(g.snake, next) {
+        g.over = true
+        return
+    }
+    let ate = next == g.food
+    let grown = Vec.new<Point>()
+    grown.push(next)
+    let keep = if ate { g.snake.len() } else { g.snake.len() - 1 }
+    for i in 0..keep { grown.push(g.snake[i]) }
+    g.snake = grown
+    if ate {
+        g.score += 1
+        g.food = place_food(g.snake, g.score + 11)
+    }
+}
+
+pub fn Game.render(g: Game) -> str {
+    let out = "Snake  score: ${g.score}\n+--------------------+\n"
+    let head = head_of(g.snake)
+    for y in 0..HEIGHT {
+        out.push("|")
+        for x in 0..WIDTH {
+            let p = Point { x, y }
+            let ch = if p == g.food { "*" } else if p == head { "@" } else if contains(g.snake, p) { "o" } else { " " }
+            out.push(ch)
+        }
+        out.push("|\n")
+    }
+    out.push("+--------------------+\n")
+    out
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let game = Game.new()
+    std.sys.Stdio.write_out("Simple Snake - w/a/s/d to move, q to quit\n")?
+    while !game.over {
+        std.sys.Stdio.write_out(game.render())?
+        std.sys.Stdio.write_out("move> ")?
+        let input = std.bytes.Bytes.new()
+        let n = std.sys.Stdio.read_in_max(mut input, 16)?
+        if n == 0 { break }
+        if input.len() == 0 { continue }
+        let cmd = input.view_of()[0]
+        if cmd == 'q' || cmd == 'Q' { break }
+        game.turn(cmd)
+    }
+    if game.over {
+        std.sys.Stdio.write_out("Game over - score ${game.score}\n")?
+    } else {
+        std.sys.Stdio.write_out("Thanks for playing - score ${game.score}\n")?
+    }
+}
+
+test "new game has a three segment snake" {
+    let g = Game.new()
+    assert g.snake.len() == 3
+    assert head_of(g.snake) == Point { x: 10, y: 6 }
+}
+
+test "moving right advances the head" {
+    let g = Game.new()
+    g.turn('d')
+    assert head_of(g.snake) == Point { x: 11, y: 6 }
+    assert g.snake.len() == 3
+}
+
+test "a reverse direction is ignored" {
+    let g = Game.new()
+    g.turn('a')
+    assert head_of(g.snake) == Point { x: 10, y: 6 }
+    assert g.dir == Dir.Right
+}
+
+test "the wall ends the game" {
+    let g = Game.new()
+    for _ in 0..12 { g.turn('d') }
+    assert g.over
+}
